@@ -361,7 +361,7 @@ def retrieve_similar_scenarios(scenario: Dict, k: int = RETRIEVE_K,
     return retrieved
 
 
-def _fmt_num(v, nd=1):
+def _fmt_num(v, nd=2):
     """Format a metadata value as a fixed-decimal number, or pass text through."""
     try:
         return f"{float(v):.{nd}f}"
