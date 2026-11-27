@@ -34,6 +34,15 @@ class HVACGroundTruthCalculator:
 
     # Infiltration and internal-gain assumptions (IECC 2018; 0.35 ACH is the ASHRAE 62-1989 ventilation requirement per Persily 2015, applied as infiltration).
     AIR_CHANGES_PER_HOUR = 0.35
+    INFILTRATION_COEFF = 1.08  # sensible-heat coefficient, Q = 1.08 * cfm * deltaT (BTU/h)
+
+    # Envelope exposure multiplier on square_footage by housing type (see calculator comments).
+    ENVELOPE_MULTIPLIER = {"Single-family": 1.7, "Apartment": 1.2, "Condo": 1.2,
+                           "Townhouse": 1.5, "Rowhouse": 1.5}
+
+    # Normalization reference ranges (p5, p95 of the active-set outputs).
+    COST_NORM_RANGE = (0.40, 2.81)  # $ per 8h window
+    ENVIRONMENTAL_NORM_RANGE = (2.05, 15.40)  # lbs CO2
 
     OCCUPANT_SENSIBLE_GAIN_BTUH = 220
     EQUIPMENT_GAIN_BTUH_PER_SQFT = 23.8 / 24  # IECC R405 IGain floor-area coeff (daily); /24 hourly; bedroom term replaced by occupant term
@@ -93,14 +102,7 @@ class HVACGroundTruthCalculator:
         # - Apartment/Condo: 1.2 (shared walls reduce exposure; likely overstates a mid-floor
         #   unit with neighbors above and below, so read it as an upper-bound exposure)
         # - Townhouse/Rowhouse: 1.5 (one or two shared walls)
-        housing_multipliers = {
-            "Single-family": 1.7,
-            "Apartment": 1.2,
-            "Condo": 1.2,
-            "Townhouse": 1.5,
-            "Rowhouse": 1.5,
-        }
-        envelope_multiplier = housing_multipliers.get(housing_type, 1.7)
+        envelope_multiplier = self.ENVELOPE_MULTIPLIER.get(housing_type, 1.7)
         envelope_area = square_footage * envelope_multiplier
 
         u_factor = 1.0 / r_value
@@ -126,7 +128,7 @@ class HVACGroundTruthCalculator:
         # Infiltration sensible load via the air-change method.
         # cfm = volume_ft3 * ACH / 60; Q_sensible = 1.08 * cfm * deltaT.
         infiltration_cfm = (square_footage * ceiling_height * self.AIR_CHANGES_PER_HOUR) / 60.0
-        infiltration_load = 1.08 * infiltration_cfm * delta_t
+        infiltration_load = self.INFILTRATION_COEFF * infiltration_cfm * delta_t
 
         return conductive_load + internal_gains + solar_gains + infiltration_load
 
@@ -382,15 +384,15 @@ class HVACGroundTruthCalculator:
                 # excluded from the percentile so the normalization floor is not degenerate;
                 # an Off/zero-load alternative still scores at the top of the [0,10] cost
                 # p5 over the nonzero active set = $0.400, p95 = $2.810.
-                'min': 0.40,
-                'max': 2.81,
+                'min': self.COST_NORM_RANGE[0],
+                'max': self.COST_NORM_RANGE[1],
                 'decreasing': True
             },
             'environmental': {
                 # Derived from the active-set cost envelope at $0.19/kWh, applied
                 # against PJM marginal factors to keep cost and emissions consistent.
-                'min': 2.05,
-                'max': 15.40,
+                'min': self.ENVIRONMENTAL_NORM_RANGE[0],
+                'max': self.ENVIRONMENTAL_NORM_RANGE[1],
                 'decreasing': True
             },
             'comfort': {

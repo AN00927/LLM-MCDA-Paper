@@ -86,3 +86,6 @@ PAPERRULES.txt
 archive/2026-09_pre_rerun/Output Files/Baselines/baseline_oracle.xlsx
 archive/2026-09_pre_rerun/Output Files/Baselines/baseline_random_aggregated.xlsx
 archive/2026-09_pre_rerun/Output Files/Baselines/baseline_uniform.xlsx
+
+# Scratch output from any run or agent, at any depth (repo root, results/, docs/)
+scratch/

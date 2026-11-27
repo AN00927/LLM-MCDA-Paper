@@ -192,7 +192,13 @@ def query_openrouter(messages: List[Dict], max_retries: int = MAX_RETRIES) -> Tu
     return None, diagnostics
 
 
-def build_user_prompt(scenario: Dict, alternative: str) -> str:
+def build_user_prompt(
+    scenario: Dict,
+    alternative: str,
+    include_calculator_rules: bool = False,
+    include_withheld_parameters: bool = False,
+    withheld_params: dict | None = None,
+) -> str:
     decision_type = scenario.get('decision_type', 'N/A')
     
     all_alts = [
@@ -233,10 +239,25 @@ def build_user_prompt(scenario: Dict, alternative: str) -> str:
     prompt += "\nProvide scores (0-1) for all 4 criteria.\n"
     prompt += "Consider how this specific alternative performs given the scenario context.\n"
 
+    if include_withheld_parameters and withheld_params:
+        from architectures.calculator_rules_prompt import format_withheld_parameters
+        prompt += "\n" + format_withheld_parameters(str(decision_type), withheld_params)
+
+    if include_calculator_rules:
+        from architectures.calculator_rules_prompt import format_calculator_rules
+        prompt += "\n" + format_calculator_rules(str(decision_type))
+
     return prompt
 
 
-def score_alternative(scenario: Dict, alternative: str) -> Tuple[Dict, Dict]:
+def score_alternative(
+    scenario: Dict,
+    alternative: str,
+    include_calculator_rules: bool = False,
+    include_withheld_parameters: bool = False,
+    withheld_params: dict | None = None,
+    dry_run: bool = False,
+) -> Tuple[Dict, Dict]:
 
     system_prompt = """You are an expert household decision analyst specializing in Multi-Criteria Decision Analysis (MCDA).
     You consistently utilize all information given in the scenario context. Score alternatives on four criteria using the inclusive 0-1 scale (0.0 <= score <= 1.0):
@@ -278,12 +299,38 @@ Shower (duration):
 Return ONLY: {"energy_cost": X, "environmental": X, "comfort": X, "practicality": X} where each X is between 0.0 and 1.0. You must distinguish between the criteria: do not assign the same score to all 4 criteria for an alternative unless performance is actually identical across them.
 """
 
-    user_prompt = build_user_prompt(scenario, alternative)
+    user_prompt = build_user_prompt(
+        scenario,
+        alternative,
+        include_calculator_rules=include_calculator_rules,
+        include_withheld_parameters=include_withheld_parameters,
+        withheld_params=withheld_params,
+    )
 
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt}
     ]
+
+    if dry_run:
+        est_prompt_tokens = max(1, (len(system_prompt) + len(user_prompt)) // 4)
+        return (
+            {
+                "energy_cost": 0.5,
+                "environmental": 0.5,
+                "comfort": 0.5,
+                "practicality": 0.5,
+            },
+            {
+                "success": True,
+                "dry_run": True,
+                "latency_ms": 0,
+                "tokens_input": est_prompt_tokens,
+                "tokens_output": 120,
+                "prompt_text": user_prompt,
+                "system_prompt_text": system_prompt,
+            },
+        )
 
     try:
         response, diagnostics = query_openrouter(messages)
@@ -421,7 +468,13 @@ def _validate_scores(response, diagnostics: Dict, alternative: str) -> Tuple[Dic
 
 
 
-def run_scenario(scenario: Dict) -> Dict:
+def run_scenario(
+    scenario: Dict,
+    include_calculator_rules: bool = False,
+    include_withheld_parameters: bool = False,
+    withheld_params_by_sid: dict | None = None,
+    dry_run: bool = False,
+) -> Dict:
     alternatives = [
         scenario.get("alternative_1", ""),
         scenario.get("alternative_2", ""),
@@ -442,7 +495,16 @@ def run_scenario(scenario: Dict) -> Dict:
     }
 
     for alt in alternatives:
-        scores, diagnostics = score_alternative(scenario, alt)
+        sid = scenario.get("scenario_id")
+        gt_params = (withheld_params_by_sid or {}).get(sid) if include_withheld_parameters else None
+        scores, diagnostics = score_alternative(
+            scenario,
+            alt,
+            include_calculator_rules=include_calculator_rules,
+            include_withheld_parameters=include_withheld_parameters,
+            withheld_params=gt_params,
+            dry_run=dry_run,
+        )
         add_call_usage(total_diagnostics, diagnostics)
         alt_failed = has_sentinel_scores(scores)
         if alt_failed:
@@ -493,7 +555,21 @@ PURE_RESULT_FIELDNAMES = [
 ]
 
 
-def run_test_set(test_path: str, output_path: str, output_diagnostics_path: str) -> Dict:
+def _load_withheld_params_for_scenarios(scenarios: List[Dict]) -> Dict[int, Dict]:
+    """Load ground-truth hidden parameters per scenario_id for oracle ablation tests."""
+    from architectures.calculator_rules_prompt import load_withheld_params_for_scenarios
+    return load_withheld_params_for_scenarios(scenarios)
+
+
+def run_test_set(
+    test_path: str,
+    output_path: str,
+    output_diagnostics_path: str,
+    include_calculator_rules: bool = False,
+    include_withheld_parameters: bool = False,
+    dry_run: bool = False,
+    max_scenarios: int | None = None,
+) -> Dict:
     """Run a single benchmark pass over the test scenarios and write its xlsx + diagnostics."""
     test_csv_path = Path(test_path)
     output_csv_path = Path(output_path)
@@ -510,6 +586,14 @@ def run_test_set(test_path: str, output_path: str, output_diagnostics_path: str)
         record = row.to_dict()
         record["scenario_id"] = i + 1
         scenarios.append(record)
+    if max_scenarios is not None and max_scenarios > 0:
+        scenarios = scenarios[:max_scenarios]
+
+    withheld_params_by_sid = (
+        _load_withheld_params_for_scenarios(scenarios)
+        if include_withheld_parameters
+        else {}
+    )
 
     logging.info(f"Loaded {len(scenarios)} test scenarios from {test_csv_path}")
 
@@ -522,6 +606,9 @@ def run_test_set(test_path: str, output_path: str, output_diagnostics_path: str)
         "architecture": ARCHITECTURE,
         "model_id": API_CONFIG["model"],
         "max_output_tokens": MAX_OUTPUT_TOKENS,
+        "include_calculator_rules": bool(include_calculator_rules),
+        "include_withheld_parameters": bool(include_withheld_parameters),
+        "dry_run": bool(dry_run),
         "total_scenarios": len(scenarios),
         "total_api_calls": 0,
         "total_latency_ms": 0,
@@ -535,14 +622,22 @@ def run_test_set(test_path: str, output_path: str, output_diagnostics_path: str)
         **_init_failure_counters()
     }
 
-    RAW_LOG.start(output_csv_path.with_name(f"{output_csv_path.stem}_raw.jsonl"))
+    if not dry_run:
+        RAW_LOG.start(output_csv_path.with_name(f"{output_csv_path.stem}_raw.jsonl"))
 
     for i, scenario in enumerate(scenarios):
         logging.info(f"Processing scenario {i + 1}/{len(scenarios)}: {scenario.get('question', 'N/A')[:50]}...")
-        RAW_LOG.set_scenario(scenario.get("scenario_id", i + 1))
+        if not dry_run:
+            RAW_LOG.set_scenario(scenario.get("scenario_id", i + 1))
 
         try:
-            result = run_scenario(scenario)
+            result = run_scenario(
+                scenario,
+                include_calculator_rules=include_calculator_rules,
+                include_withheld_parameters=include_withheld_parameters,
+                withheld_params_by_sid=withheld_params_by_sid,
+                dry_run=dry_run,
+            )
         except Exception as e:
             logging.exception(f"Scenario crashed and was marked failed: {e}")
             fallback_alternatives = [
@@ -675,8 +770,15 @@ def run_test_set(test_path: str, output_path: str, output_diagnostics_path: str)
     return cumulative_diagnostics
 
 
-def run_multi_and_aggregate(test_csv_path: str, base_output_csv: str,
-                            base_diagnostics_path: str) -> None:
+def run_multi_and_aggregate(
+    test_csv_path: str,
+    base_output_csv: str,
+    base_diagnostics_path: str,
+    include_calculator_rules: bool = False,
+    include_withheld_parameters: bool = False,
+    dry_run: bool = False,
+    max_scenarios: int | None = None,
+) -> None:
     """Run N_RUNS passes and aggregate."""
     base = Path(base_output_csv)
     base_diag = Path(base_diagnostics_path)
@@ -706,7 +808,15 @@ def run_multi_and_aggregate(test_csv_path: str, base_output_csv: str,
         logging.info(f"--- Run {run_idx}/{N_RUNS} -> {run_path.name} ---")
         log_run_event(events_log, f"START run {run_idx}/{N_RUNS} -> {run_path.name} model={API_CONFIG['model']}")
         try:
-            run_test_set(str(test_csv_path), str(run_path), str(diag_path))
+            run_test_set(
+                str(test_csv_path),
+                str(run_path),
+                str(diag_path),
+                include_calculator_rules=include_calculator_rules,
+                include_withheld_parameters=include_withheld_parameters,
+                dry_run=dry_run,
+                max_scenarios=max_scenarios,
+            )
             run_paths.append(run_path)
             log_run_event(events_log, f"DONE run {run_idx}/{N_RUNS} -> {run_path.name}")
         except RunAbort as e:
@@ -833,6 +943,27 @@ def main(argv=None):
         default=os.environ.get(RUN_OUTPUT_DIR_ENV),
         help=f"Explicit safe output directory (or set {RUN_OUTPUT_DIR_ENV}); populated directories are allowed for resume.",
     )
+    parser.add_argument(
+        "--include-calculator-rules",
+        action="store_true",
+        help="Include exact domain calculator rules, tariffs, bounds, and value functions in user prompts.",
+    )
+    parser.add_argument(
+        "--include-withheld-parameters",
+        action="store_true",
+        help="Also include exact ground-truth withheld engineering parameters for oracle-scoring diagnostics.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Build prompts and write diagnostics/cost estimate without making any OpenRouter API calls.",
+    )
+    parser.add_argument(
+        "--max-scenarios",
+        type=int,
+        default=None,
+        help="Optional scenario cap (intended for --dry-run inspection or smoke testing).",
+    )
     args, _unknown = parser.parse_known_args(argv)
     try:
         output_dir = require_safe_output_directory(
@@ -841,7 +972,7 @@ def main(argv=None):
     except UnsafeOutputPathError as exc:
         parser.error(str(exc))
 
-    if not os.getenv("OPENROUTER_API_KEY"):
+    if not args.dry_run and not os.getenv("OPENROUTER_API_KEY"):
         logging.error("OPENROUTER_API_KEY not found in .env file")
         return
 
@@ -873,11 +1004,41 @@ def main(argv=None):
         logging.error(f" Input validation error: {e}")
         return
 
-    output_dir.mkdir(parents=True, exist_ok=True)
-    output_xlsx = output_dir / "Direct_LLM_Scoring_results.xlsx"
-    output_diagnostics = output_dir / "Direct_LLM_Scoring_results_diagnostics.json"
+    suffix_parts = []
+    if args.include_calculator_rules:
+        suffix_parts.append("with_calculator_rules")
+    if args.include_withheld_parameters:
+        suffix_parts.append("and_withheld_parameters")
+    if args.dry_run:
+        suffix_parts.append("dry_run")
+    stem_suffix = ("_" + "_".join(suffix_parts)) if suffix_parts else ""
 
-    run_multi_and_aggregate(str(TEST_SCENARIOS), str(output_xlsx), str(output_diagnostics))
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_xlsx = output_dir / f"Direct_LLM_Scoring{stem_suffix}_results.xlsx"
+    output_diagnostics = output_dir / f"Direct_LLM_Scoring{stem_suffix}_results_diagnostics.json"
+
+    if args.dry_run:
+        run_test_set(
+            str(TEST_SCENARIOS),
+            str(output_xlsx),
+            str(output_diagnostics),
+            include_calculator_rules=args.include_calculator_rules,
+            include_withheld_parameters=args.include_withheld_parameters,
+            dry_run=True,
+            max_scenarios=args.max_scenarios,
+        )
+        logging.info("DIRECT LLM SCORING DRY-RUN COMPLETE (NO API CALLS MADE)")
+        return
+
+    run_multi_and_aggregate(
+        str(TEST_SCENARIOS),
+        str(output_xlsx),
+        str(output_diagnostics),
+        include_calculator_rules=args.include_calculator_rules,
+        include_withheld_parameters=args.include_withheld_parameters,
+        dry_run=False,
+        max_scenarios=args.max_scenarios,
+    )
     logging.info("DIRECT LLM SCORING MULTI-RUN COMPLETE")
 
 

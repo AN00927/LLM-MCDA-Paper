@@ -15,6 +15,7 @@ match_scenarios, filter_failed_scenarios) rather than re-parsing run files.
 Usage:
     python scripts/paper_pipeline/compute_regret.py
     python scripts/paper_pipeline/compute_regret.py --output-dir local_manuscripts/Analysis
+    python scripts/paper_pipeline/compute_regret.py --rule-baseline-csv PATH --extra-output PATH
 """
 import argparse
 import contextlib
@@ -49,6 +50,7 @@ ARCHS = {
 }
 DECISION_TYPES = ["HVAC", "Appliance", "Shower"]
 EPS = 1e-9
+DEFAULT_NEAR_MISS_THRESHOLD = 0.01  # regret ceiling for a Top-1 miss to count as a near miss
 
 DEFAULT_OUTPUT_DIR = repository_path("Combined Metrics")
 
@@ -102,15 +104,49 @@ def per_scenario_regret(clean_df):
     return pd.DataFrame(rows)
 
 
+def load_rule_baseline(csv_path):
+    """Rule-baseline scenario scores matched to ground truth like an architecture."""
+    config = cprm._build_config(MODELS[0])
+    gt_by_type = cprm.load_ground_truth(config)
+    arch_df = cprm.load_architecture(pd.read_csv(csv_path), "RuleBaseline")
+    merged, _ = cprm.match_scenarios(cprm.build_gt_lookup(gt_by_type), cprm.build_gt_id_lookup(gt_by_type),
+                                     arch_df, "RuleBaseline")
+    merged["gt_mavt_score"] = merged["gt_mavt_score"].astype(float)
+    return merged
+
+
+def regret_metrics(ps):
+    """Top-1, mean regret, regret given a miss and near-miss share, per decision type (Overall first)."""
+    rows = []
+    for dt in ["Overall"] + DECISION_TYPES:
+        s = ps if dt == "Overall" else ps[ps.dt == dt]
+        if not len(s):
+            continue
+        miss = s[s.hit == 0]
+        rows.append(dict(
+            decision_type=dt, top1=s.hit.mean(), mean_regret=s.regret.mean(),
+            mean_regret_given_miss=miss.regret.mean() if len(miss) else np.nan,
+            near_miss_share=(miss.regret <= DEFAULT_NEAR_MISS_THRESHOLD).mean() if len(miss) else np.nan,
+        ))
+    return rows
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--output-dir", default=str(DEFAULT_OUTPUT_DIR),
                     help="Where to write regret CSVs (default: Combined Metrics/).")
+    ap.add_argument("--rule-baseline-csv", default=None,
+                    help="Rule-baseline scenario scores (rule_baseline_scenario_scores.csv); needs --extra-output.")
+    ap.add_argument("--extra-output", default=None,
+                    help="CSV of Top-1, regret and near-miss rows for each model x architecture and the rule baseline.")
     args = ap.parse_args()
+    if bool(args.rule_baseline_csv) != bool(args.extra_output):
+        ap.error("--rule-baseline-csv and --extra-output must be given together")
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     per_run_rows = []
+    extra_rows = []
     for model in MODELS:
         for arch, stem in ARCHS.items():
             print(f"[{model}] {arch} ...")
@@ -123,6 +159,8 @@ def main():
                 if clean.empty:
                     continue
                 ps = per_scenario_regret(clean)
+                if args.extra_output:
+                    extra_rows += [dict(model=model, arch=arch, run=run, **m) for m in regret_metrics(ps)]
                 for dt in ["Overall"] + DECISION_TYPES:
                     s = ps if dt == "Overall" else ps[ps.dt == dt]
                     if not len(s):
@@ -149,6 +187,16 @@ def main():
     summary_path = out_dir / "decision_regret_summary.csv"
     summary.to_csv(summary_path, index=False)
     print(f"[OK] Wrote {summary_path} ({len(summary)} rows)")
+
+    if args.extra_output:
+        extra_rows += [dict(model="RuleBaseline", arch="RuleBaseline", run=1, **m)
+                       for m in regret_metrics(per_scenario_regret(load_rule_baseline(args.rule_baseline_csv)))]
+        extra = pd.DataFrame(extra_rows)
+        extra_out = extra.groupby(["model", "arch", "decision_type"], sort=False)[
+            ["top1", "mean_regret", "mean_regret_given_miss", "near_miss_share"]].mean().reset_index()
+        extra_out["n_runs"] = extra.groupby(["model", "arch", "decision_type"], sort=False).size().values
+        extra_out.to_csv(args.extra_output, index=False)
+        print(f"[OK] Wrote {args.extra_output} ({len(extra_out)} rows)")
 
     check = summary[summary.decision_type == "Overall"].pivot(index="model", columns="arch", values="mean_regret")
     print("\nMean regret, Overall:")
