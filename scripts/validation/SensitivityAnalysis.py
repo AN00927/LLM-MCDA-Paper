@@ -797,8 +797,7 @@ def main():
 
     output_paths = [model_sensitivity_dir(mk) / f"sensitivity_analysis_{mk}.xlsx" for mk in models]
     if args.all_models:
-        output_paths.extend([POOLED_OUTPUT_DIR / "sensitivity_analysis_all.xlsx",
-                             POOLED_OUTPUT_DIR / "sensitivity_analysis_all.csv"])
+        output_paths.append(POOLED_OUTPUT_DIR / "sensitivity_analysis_all.xlsx")
     _preflight_outputs(output_paths)
 
     frames = []
@@ -811,7 +810,6 @@ def main():
         pooled_path = POOLED_OUTPUT_DIR / "sensitivity_analysis_all.xlsx"
         pooled_path.parent.mkdir(parents=True, exist_ok=True)
         _atomic_write_xlsx(pooled, pooled_path)
-        pooled.to_csv(pooled_path.with_suffix(".csv"), index=False)
         print(f"\n  Pooled results saved to: {pooled_path}")
 
         print("\n" + "=" * 70)

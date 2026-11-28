@@ -37,7 +37,7 @@ def main():
         stacklevel=2,
     )
     try:
-        _impl.run_diagnostics(_impl.LEGACY_METHODOLOGY_DIR, _impl.LEGACY_DIAG_CSV_DIR, args.scope)
+        _impl.run_diagnostics(_impl.LEGACY_METHODOLOGY_DIR, args.scope)
     except UnsafeOutputPathError as exc:
         parser.error(str(exc))
 

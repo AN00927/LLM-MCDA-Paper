@@ -478,12 +478,12 @@ def _format_md_table(df: pd.DataFrame, float_cols=None, max_rows: Optional[int] 
     return "\n".join(lines)
 
 
-def _write_report(path: Path, sections: Dict[str, str]) -> None:
+def _write_report(path: Path, sheets: Dict[str, pd.DataFrame]) -> None:
+    """Write one worksheet per table."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("# LLM-Parameterized_Reference_Scoring Parameter Extraction Evaluation\n\n")
-        for title, body in sections.items():
-            f.write(f"## {title}\n\n{body}\n\n")
+    with pd.ExcelWriter(path, engine="openpyxl") as xl:
+        for name, df in sheets.items():
+            df.to_excel(xl, sheet_name=name, index=False)
 
 
 AH_STEM = "LLM-Parameterized_Reference_Scoring"
@@ -704,7 +704,6 @@ def evaluate(args) -> Dict:
         ["n_error_cases_evaluated", "n_top1_changes"])
 
     matched = int(runs_df["scored"].sum()) if len(runs_df) else 0
-    total = int(runs_df["rows"].sum()) if len(runs_df) else 0
     print("\nLLM-Parameterized_Reference_Scoring PARAMETER EXTRACTION EVALUATION (per run, mean of runs)")
     print(f"Runs: {len(run_paths)} | scored scenario-runs: {matched}")
     if not numeric_df.empty:
@@ -717,37 +716,17 @@ def evaluate(args) -> Dict:
         print("\nCounterfactual top-1 sensitivity")
         print(_format_md_table(sensitivity_df, float_cols=["conditional_change_probability", "unconditional_change_probability"]))
 
-    sections = {
-        "Overview": (
-            f"- Basis: each run evaluated on its own, failed scenario-runs dropped, "
-            f"rates and errors averaged over runs; counts summed over runs\n"
-            f"- Run files: {', '.join('`' + str(p) + '`' for p in run_paths)}\n"
-            f"- Scored scenario-runs: {matched} (of {total} result rows across runs)\n"
-            f"- Counterfactual rows evaluated: {len(cf_df)}"
-        ),
-        "Runs": _format_md_table(runs_df),
-        "Numeric Parameter Error Distribution": _format_md_table(
-            numeric_df,
-            float_cols=[
-                "MAE", "RMSE", "mean_abs_error", "median_abs_error",
-                "std_abs_error", "p25_abs_error", "p75_abs_error", "p90_abs_error",
-            ],
-        ),
-        "Categorical Parameter Accuracy": _format_md_table(
-            categorical_df,
-            float_cols=["accuracy"],
-        ),
-        "Counterfactual Top-1 Sensitivity": _format_md_table(
-            sensitivity_df,
-            float_cols=["conditional_change_probability", "unconditional_change_probability"],
-        ),
+    # Basis: each run evaluated on its own, failed scenario-runs dropped, rates and
+    # errors averaged over runs, counts summed over runs.
+    sheets = {
+        "runs": runs_df,
+        "numeric_errors": numeric_df,
+        "categorical_accuracy": categorical_df,
+        "top1_sensitivity": sensitivity_df,
     }
     if not cf_df.empty:
-        sections["Counterfactual Case Detail"] = _format_md_table(
-            cf_df,
-            max_rows=50,
-        )
-    _write_report(output_path, sections)
+        sheets["counterfactual_cases"] = cf_df
+    _write_report(output_path, sheets)
     print(f"\nReport saved to: {output_path}")
 
     return {
@@ -782,7 +761,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--output",
         default=None,
-        help=(f"Markdown report output path (required unless {RUN_OUTPUT_DIR_ENV} is set; "
+        help=(f"Workbook (.xlsx) output path (required unless {RUN_OUTPUT_DIR_ENV} is set; "
               "the environment variable is treated as an output directory)."),
     )
     parser.add_argument(
@@ -807,14 +786,14 @@ def parse_args(argv=None):
                     output_dir_value, option=RUN_OUTPUT_DIR_ENV, root=PROJECT_ROOT
                 )
                 output_path = require_safe_output_path(
-                    output_dir / "LLM-Parameterized_Reference_Scoring_parameter_evaluation.md",
+                    output_dir / "LLM-Parameterized_Reference_Scoring_parameter_evaluation.xlsx",
                     option=RUN_OUTPUT_DIR_ENV,
                     root=PROJECT_ROOT,
                 )
     except UnsafeOutputPathError as exc:
         parser.error(str(exc))
-    if output_path.suffix.casefold() != ".md":
-        parser.error(f"--output must name a Markdown report ending in .md: {output_path}")
+    if output_path.suffix.casefold() != ".xlsx":
+        parser.error(f"--output must name a workbook ending in .xlsx: {output_path}")
     args.output = str(output_path)
     return args
 

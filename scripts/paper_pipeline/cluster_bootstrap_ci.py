@@ -69,7 +69,6 @@ _cm_spec.loader.exec_module(_cm)
 OUT_DIR = repository_path("Combined Metrics")
 PER_SCENARIO_CSV = OUT_DIR / "per_scenario_metrics_all.csv"
 OUT_XLSX = OUT_DIR / "cluster_bootstrap_ci.xlsx"
-OUT_MD = repository_path("Combined Metrics", "cluster_bootstrap_ci.md")
 
 ARCH_STEMS = {
     "Direct_LLM_Scoring": "Direct_LLM_Scoring",
@@ -370,58 +369,9 @@ def main():
         res.to_excel(xl, sheet_name="cluster_ci", index=False)
         paired.to_excel(xl, sheet_name="paired_differences", index=False)
 
-    md = ["# Scenario-level cluster bootstrap", "",
-          "Complements the run-mean BCa intervals in",
-          "`scripts/validation/compute_confidence_intervals.py`, which resampled",
-          "five per-run means and therefore measured seed variance only.", "",
-          f"- Resampling unit: **scenario** (cluster); all runs of a drawn scenario travel together",
-          f"- Resamples: **{N_BOOT}**, seed {SEED}, **percentile** intervals",
-          "- Statistic: per-run mean over resampled scenarios, then mean across runs",
-          "  (identical to the paper's point estimator -- only the resampling unit changed)",
-          ""]
-
-    for metric in METRICS:
-        sub = res[res["metric"] == metric]
-        md += [f"## {metric}", "",
-               "| Model | Arch | n | Estimate | Cluster 95% CI | Width | Run-level 95% CI | Width | Ratio |",
-               "|---|---|---|---|---|---|---|---|---|"]
-        for _, r in sub.iterrows():
-            md.append(
-                f"| {r['model']} | {r['architecture']} | {r['n_scenarios']} | {r['estimate']:.4f} "
-                f"| [{r['cluster_lo']:.4f}, {r['cluster_hi']:.4f}] | {r['cluster_width']:.4f} "
-                f"| [{r['runlevel_lo']:.4f}, {r['runlevel_hi']:.4f}] | {r['runlevel_width']:.4f} "
-                f"| {r['width_ratio']}x |")
-        md.append("")
-
-    ratios = res["width_ratio"].dropna()
-    md += ["## How much was the old method hiding?", "",
-           f"- Median width ratio (cluster / run-level): **{ratios.median():.1f}x**",
-           f"- Range: {ratios.min():.1f}x to {ratios.max():.1f}x",
-           "",
-           "A ratio above 1 means the published interval was narrower than the",
-           "scenario-level uncertainty justifies.", ""]
-
-    md += ["## Paired architecture differences", "",
-           "Both arms score the same scenarios, so the paired interval -- not the",
-           "overlap of two marginal intervals -- is what decides whether two",
-           "architectures differ. Same resampled scenario index used for both arms.", ""]
-    for metric in METRICS:
-        sub = paired[paired["metric"] == metric]
-        if sub.empty:
-            continue
-        md += [f"### {metric}", "",
-               "| Model | Comparison | n | Difference | 95% CI | Excludes 0 |",
-               "|---|---|---|---|---|---|"]
-        for _, r in sub.iterrows():
-            md.append(f"| {r['model']} | {r['comparison']} | {r['n_common']} "
-                      f"| {r['difference']:+.4f} | [{r['ci_lo']:+.4f}, {r['ci_hi']:+.4f}] "
-                      f"| {'yes' if r['excludes_zero'] else '**NO**'} |")
-        md.append("")
-
-    OUT_MD.parent.mkdir(parents=True, exist_ok=True)
-    OUT_MD.write_text("\n".join(md), encoding="utf-8")
 
     print("")
+    ratios = res["width_ratio"].dropna()
     print(res.to_string(index=False))
     print("")
     print("PAIRED DIFFERENCES (kendall_tau, top1_accuracy):")
@@ -437,7 +387,6 @@ def main():
     print(f"  Median cluster/run-level width ratio: {ratios.median():.1f}x "
           f"(range {ratios.min():.1f}-{ratios.max():.1f})")
     print(f"  Wrote {OUT_XLSX}")
-    print(f"  Wrote {OUT_MD.relative_to(PROJECT_ROOT)}")
 
 
 if __name__ == "__main__":

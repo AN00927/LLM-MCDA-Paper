@@ -34,7 +34,6 @@ _RAW_ARTIFACT_PATTERNS = (
 
 _TRACKED_OUTPUT_PREFIXES = (
     ("workbooks", "methodology"),
-    ("results", "methodology"),
 )
 
 

@@ -65,11 +65,9 @@ PAPERRULES.txt
 *.md
 !README.md
 !AGENTS.md
-!XLSX_Schema_Map.md
 !SECURITY.md
 !CONTRIBUTING.md
 !CODE_OF_CONDUCT.md
-!Combined Metrics/*.md
 
 *.pdf
 

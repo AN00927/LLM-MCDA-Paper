@@ -41,7 +41,7 @@ reference winner is among k alternatives tied for the best value; tied pairs
 count 0 in tau), from paper_pipeline/single_criterion.py, the implementation
 used by the single-criterion recovery table.
 
-Output: local-only workbook (3 sheets) and Markdown report copies
+Output: local-only workbook (3 sheets)
 
 Usage:
     python scripts/paper_pipeline/competitive_baselines.py
@@ -80,7 +80,6 @@ BASELINE_CSV = PROJECT_ROOT / "results" / "older_runs" / "unclassified_legacy" /
 BASELINE_FILES = {"NearestNeighbor": "baseline_nearestneighbor.xlsx"}
 TEST_METRICS = {"kendall_tau": "tau", "top1": "Top-1"}
 OUT_XLSX = repository_path("Combined Metrics", "competitive_baselines.xlsx")
-OUT_MD = repository_path("Combined Metrics", "competitive_baselines.md")
 
 AE = "Example-Guided_LLM_Scoring"
 DECISION_TYPES = ["HVAC", "Appliance", "Shower"]
@@ -370,9 +369,6 @@ def main():
         lines.append("| %s | %s | %.4f | %.4f |" % (
             r["decision_type"], r["best_criterion"], r["best_SC_tau"], r["best_SC_top1"]))
 
-    OUT_MD.parent.mkdir(parents=True, exist_ok=True)
-    OUT_MD.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"  Wrote {OUT_MD.relative_to(PROJECT_ROOT)}")
 
     print("\n" + "\n".join(lines[6:]))
     return 0

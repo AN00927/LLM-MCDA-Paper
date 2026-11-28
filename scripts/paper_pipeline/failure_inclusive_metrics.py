@@ -29,11 +29,15 @@ tau = rho = 0, chance-level MAE). The columns here are therefore:
     *_inclusive    metric-level chance imputation (Top-1 1/3, Top-2 2/3;
                    sensitivity, NOT the headline)
     *_headline     the failure rule (failed = 0), equal to per_run_metrics_all.csv
+MAE/RMSE get no chance-imputed value here: error metrics have no null model
+with a defined expected value the way a random permutation has an expected
+tau/rho/top-k.
+
 Rows flagged failed == True in the input are the failure-rule rows; they are
 removed before the scored-only and chance-imputation columns are computed.
 
 Input:  local-first per_scenario_metrics_all.csv (falls back to the repository Analysis copy)
-Output: local-only workbook and Markdown report copy
+Output: local-only workbook
 
 Usage:
     python scripts/paper_pipeline/failure_inclusive_metrics.py
@@ -56,7 +60,6 @@ from common.paths import repository_path  # noqa: E402
 
 IN_CSV = repository_path("Combined Metrics", "per_scenario_metrics_all.csv")
 OUT_XLSX = repository_path("Combined Metrics", "failure_inclusive_metrics.xlsx")
-OUT_MD = repository_path("Combined Metrics", "failure_inclusive_metrics.md")
 
 ARCH_SHORT = {
     "Direct_LLM_Scoring": "A_D",
@@ -214,77 +217,8 @@ def main():
             flag = "" if oc == oi else "   <-- ORDER CHANGES"
             print(f"  {model:9s} {metric:14s} cond: {oc}   incl: {oi}{flag}")
 
-    md = ["# Failure-inclusive metrics, sensitivity analysis", "",
-          "**Not the headline.** The paper's headline applies the failure rule",
-          "(failed = Top-1 wrong, tau 0, chance MAE, all scenarios in the denominator);",
-          "the `*_headline` columns of the xlsx hold it. `S_ok` below is scored-only",
-          "(sensitivity) and `S_all` is chance imputation (Top-1 1/3), also a",
-          "sensitivity row.", "",
-          "Convention: each failed scenario receives the **chance value of its own",
-          "metric** -- tau 0, rho 0, Top-1 1/3, Top-2 2/3 (rho's chance value is",
-          "derived by direct enumeration over all 6 permutations of 3 items in the",
-          "script's `CHANCE` comment, not assumed). This is imputation at the metric",
-          "level, not the 0.5-at-criterion-score level used by",
-          "`generate_imputed_robustness_tables.py`; the two are different operations,",
-          "not two settings of one operation.", "",
-          "The inclusive number **pairs with** the conditional number. Neither",
-          "replaces the other.", "",
-          "**Coverage gap:** MAE/RMSE are NOT reported here under any chance",
-          "convention. Error metrics have no principled chance value the way rank",
-          "metrics do (no null model has a defined expected MAE/RMSE the way a random",
-          "permutation has an expected tau/rho/top-k). An availability-inclusive MAE",
-          "is available only from `generate_imputed_robustness_tables.py`'s 0.5-at-",
-          "criterion-score convention, which is a different operation from this one.",
-          "", "## Overall", "",
-          "| Model | Arch | Failed/run | tau S_ok | tau S_all | delta | Top-1 S_ok | Top-1 S_all | delta |",
-          "|---|---|---|---|---|---|---|---|---|"]
-    for _, r in overall.iterrows():
-        md.append(f"| {r['model']} | {r['architecture']} | {r['mean_failed_per_run']} "
-                  f"| {r['kendall_tau_conditional']:.4f} | {r['kendall_tau_inclusive']:.4f} "
-                  f"| {r['kendall_tau_delta']:+.4f} "
-                  f"| {r['top1_accuracy_conditional']:.4f} | {r['top1_accuracy_inclusive']:.4f} "
-                  f"| {r['top1_accuracy_delta']:+.4f} |")
-
-    md += ["", "## GPT-OSS A_H by decision type (concentrated-failure cell)", "",
-           "| Scope | n | Failed/run | tau S_ok | tau S_all | delta | Top-1 S_ok | Top-1 S_all | delta |",
-           "|---|---|---|---|---|---|---|---|---|"]
-    for _, r in gpt.iterrows():
-        md.append(f"| {r['scope']} | {r['n_scope']} | {r['mean_failed_per_run']} "
-                  f"| {r['kendall_tau_conditional']:.4f} | {r['kendall_tau_inclusive']:.4f} "
-                  f"| {r['kendall_tau_delta']:+.4f} "
-                  f"| {r['top1_accuracy_conditional']:.4f} | {r['top1_accuracy_inclusive']:.4f} "
-                  f"| {r['top1_accuracy_delta']:+.4f} |")
-
-    # Full coverage: every model x architecture x scope cell, one table per rank
-    # metric, so this file alone is transcribable into a supplement without
-    # reopening the xlsx. res is already sorted by architecture, model, scope.
-    METRIC_LABEL = {
-        "kendall_tau": "Kendall's tau",
-        "spearman_rho": "Spearman's rho",
-        "top1_accuracy": "Top-1 accuracy",
-        "top2_accuracy": "Top-2 accuracy",
-    }
-    md += ["", "## Full coverage: every model x architecture x scope cell", "",
-           "One table per rank metric. Every row is per-model (no pooling across",
-           "models); `Overall` is the 195-scenario total, not a mean of the three",
-           "decision types."]
-    for m in METRICS:
-        md += ["", f"### {METRIC_LABEL[m]}", "",
-               "| Model | Arch | Scope | n | Failed/run (mean) | Failed/run (max) "
-               f"| {m} S_ok | {m} S_all | delta |",
-               "|---|---|---|---|---|---|---|---|---|"]
-        for _, r in res.iterrows():
-            md.append(f"| {r['model']} | {r['architecture']} | {r['scope']} | {r['n_scope']} "
-                      f"| {r['mean_failed_per_run']} | {r['max_failed_per_run']} "
-                      f"| {r[f'{m}_conditional']:.4f} | {r[f'{m}_inclusive']:.4f} "
-                      f"| {r[f'{m}_delta']:+.4f} |")
-    md.append("")
-
-    OUT_MD.parent.mkdir(parents=True, exist_ok=True)
-    OUT_MD.write_text("\n".join(md), encoding="utf-8")
     print("")
     print(f"  Wrote {OUT_XLSX.relative_to(PROJECT_ROOT)}")
-    print(f"  Wrote {OUT_MD.relative_to(PROJECT_ROOT)}")
     return 0
 
 

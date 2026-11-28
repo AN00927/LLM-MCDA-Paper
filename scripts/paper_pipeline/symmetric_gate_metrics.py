@@ -19,7 +19,7 @@ seeing:
 This is a ROBUSTNESS CHECK for the supplement, not a headline replacement. Report N alongside every number.
 
 Input:  local-first per_scenario_metrics_all.csv (falls back to the repository Analysis copy)
-Output: local-only workbook and Markdown report copy
+Output: local-only workbook
 
 Usage:
     python scripts/paper_pipeline/symmetric_gate_metrics.py
@@ -40,7 +40,6 @@ from common.paths import repository_path
 
 IN_CSV = repository_path("Combined Metrics", "per_scenario_metrics_all.csv")
 OUT_XLSX = repository_path("Combined Metrics", "symmetric_gate_metrics.xlsx")
-OUT_MD = repository_path("Combined Metrics", "symmetric_gate_metrics.md")
 
 ARCH_SHORT = {
     "Direct_LLM_Scoring": "A_D",
@@ -145,36 +144,9 @@ def main():
             flag = "" if oa == os_ else "   <-- ORDER CHANGES"
             print(f"  {model:9s} {metric:14s} all: {oa}   strict: {os_}{flag}")
 
-    md = ["# Symmetric-gate metrics, S_int", "",
-          "Every architecture restricted to the scenarios all three completed, so the",
-          "arms are compared over one population rather than three.", "",
-          "- `S_int_strict` -- scored by all three architectures in **every** run",
-          "- `S_int_loose` -- scored by all three in **at least one** run each",
-          "",
-          "This is a supplement robustness check, not a headline",
-          "replacement. N is reported with every number.", "",
-          "## Gate sizes", "",
-          "| Model | Strict | Loose | of |", "|---|---|---|---|"]
-    for model, mdf in df.groupby("model"):
-        strict, loose, _ = gates_for_model(mdf)
-        md.append(f"| {model} | {len(strict)} | {len(loose)} | 195 |")
-
-    md += ["", "## Overall metrics under the strict gate", "",
-           "| Model | Arch | n all | n strict | tau all | tau strict | delta | Top-1 all | Top-1 strict | delta |",
-           "|---|---|---|---|---|---|---|---|---|---|"]
-    for _, r in merged.iterrows():
-        md.append(f"| {r['model']} | {r['architecture']} | {r['n_all']} | {r['n_strict']} "
-                  f"| {r['kendall_tau_all']:.4f} | {r['kendall_tau_strict']:.4f} "
-                  f"| {r['tau_delta']:+.4f} "
-                  f"| {r['top1_accuracy_all']:.4f} | {r['top1_accuracy_strict']:.4f} "
-                  f"| {r['top1_delta']:+.4f} |")
-    md.append("")
-    OUT_MD.parent.mkdir(parents=True, exist_ok=True)
-    OUT_MD.write_text("\n".join(md), encoding="utf-8")
 
     print("")
     print(f"  Wrote {OUT_XLSX.relative_to(PROJECT_ROOT)}")
-    print(f"  Wrote {OUT_MD.relative_to(PROJECT_ROOT)}")
     return 0
 
 

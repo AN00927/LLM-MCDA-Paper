@@ -95,7 +95,7 @@ STEPS = [
     *[("numbers", f"Parameter-extraction accuracy ({model})",
        [f"{ANALYSIS}/evaluate_parameter_extraction.py", "--model", model,
         "--output", f"{get_model_artifact_subdir(model, 'metrics')}"
-                    "/LLM-Parameterized_Reference_Scoring_parameter_evaluation.md"])
+                    "/LLM-Parameterized_Reference_Scoring_parameter_evaluation.xlsx"])
       for model in PIPELINE_MODELS],
 
     ("numbers", "Collection window provenance",
