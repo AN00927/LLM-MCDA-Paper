@@ -150,31 +150,43 @@ runs the `weights` stage in a clean checkout and two offline analysis scripts.
 ## Repository layout
 
 ```text
-architectures/          The three runners and the calculator-rules prompt builder
-calculators/            Deterministic HVAC, appliance and shower reference models
-common/                 Paths and write guards, model config, MAVT, weighting
-data/scenarios/         Test/retrieval partition used to build the scenario workbooks
-workbooks/
-  scenarios/            Test and retrieval scenario workbooks
-  ground_truth/         Frozen calculator outputs
-  methodology/          Objective-weight and weight-discrimination diagnostics
-  older_runs/           Pre-rerun (Sept 2026) workbooks
-Output Files <model>/   Frozen per-model outputs: run workbooks, raw responses,
-                        diagnostics, ablations, metrics/
-Combined Metrics/       Cross-model metrics, confidence intervals and tests
-archive/                Pre-rerun per-model outputs
-results/                Legacy nearest-neighbor baseline metrics; scratch/ for new runs
-scripts/
-  collection/           Scenario workbooks and the retrieval index
-  experiments/          Baselines and ablation runners
-  analysis/             Metric and diagnostic calculations
-  validation/           CIs, significance, sensitivity, constant derivations
-  paper_pipeline/       Offline paper-analysis entry point and figures
-tests/                  Unit and calculator regression tests
-run_registry.py         Run metadata and artifact registration
+LLM-MCDA-Paper/
+├── architectures/
+├── calculators/
+├── common/
+├── data/
+│   └── scenarios/
+├── manifests/                      Run registry and schema
+├── workbooks/
+│   ├── scenarios/
+│   ├── ground_truth/
+│   ├── methodology/
+│   ├── older_runs/
+│   └── backups/
+├── Output Files <model>/
+│   ├── prompt_ablation/
+│   ├── rag_ablation/
+│   ├── hybrid_order_reversal/
+│   ├── listwise_direct/
+│   ├── position_bias/
+│   ├── sensitivity/
+│   └── metrics/
+├── Combined Metrics/                Cross-model metrics, CIs and tests
+├── archive/                         Pre-rerun per-model outputs
+├── results/
+│   ├── older_runs/
+│   └── scratch/
+├── scripts/                          Collection, analysis and experiment tooling
+│   ├── collection/
+│   ├── experiments/
+│   ├── analysis/
+│   ├── validation/
+│   ├── paper_pipeline/
+│   └── archive/                     Legacy scripts
+├── tests/                           Unit, prompt, workbook and calculator tests
+├── run_registry.py                  Run metadata and artifact registration
+└── paper/
 ```
-
-The manuscript source (`paper/`) is not tracked.
 
 ## Workbook columns
 
