@@ -231,10 +231,6 @@ def compute_per_run_metrics_for_model(model_key):
 
     df = pd.DataFrame(all_rows)
     model_metrics_dir(model_key).mkdir(parents=True, exist_ok=True)
-    
-    xlsx_path = model_metrics_dir(model_key) / f"per_run_metrics_{model_key}.xlsx"
-    df.to_excel(xlsx_path, index=False, engine="openpyxl")
-    print(f"  [OK] Wrote {xlsx_path} ({len(df)} rows)")
 
     csv_path = model_metrics_dir(model_key) / f"per_run_metrics_{model_key}.csv"
     df.to_csv(csv_path, index=False)
@@ -245,7 +241,7 @@ def compute_per_run_metrics_for_model(model_key):
 
 def write_aggregate_all_models():
     """Concatenate per-model CSVs (alphabetical by model key) into
-    per_run_metrics_all.csv (+.xlsx), matching each model's own row order."""
+    per_run_metrics_all.csv, matching each model's own row order."""
     dfs = []
     for mk in sorted(MODEL_SPECS.keys()):
         csv_path = model_metrics_dir(mk) / f"per_run_metrics_{mk}.csv"
@@ -264,10 +260,6 @@ def write_aggregate_all_models():
     all_csv_path = OUTPUT_DIR / "per_run_metrics_all.csv"
     all_df.to_csv(all_csv_path, index=False)
     print(f"  [OK] Wrote {all_csv_path} ({len(all_df)} rows)")
-
-    all_xlsx_path = OUTPUT_DIR / "per_run_metrics_all.xlsx"
-    all_df.to_excel(all_xlsx_path, index=False, engine="openpyxl")
-    print(f"  [OK] Wrote {all_xlsx_path} ({len(all_df)} rows)")
 
 
 def main():

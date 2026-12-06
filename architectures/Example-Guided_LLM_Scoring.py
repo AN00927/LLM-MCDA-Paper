@@ -361,7 +361,7 @@ def retrieve_similar_scenarios(scenario: Dict, k: int = RETRIEVE_K,
     return retrieved
 
 
-def _fmt_num(v, nd=1):
+def _fmt_num(v, nd=2):
     """Format a metadata value as a fixed-decimal number, or pass text through."""
     try:
         return f"{float(v):.{nd}f}"
@@ -459,7 +459,14 @@ def format_rag_context(retrieved_scenarios: List[Dict]) -> str:
     context += "Use these examples as reference, but score based on the specific scenario above.\n"    
     return context
 
-def build_user_prompt_with_rag(scenario: Dict, alternative: str, rag_context: str) -> str:
+def build_user_prompt_with_rag(
+    scenario: Dict,
+    alternative: str,
+    rag_context: str,
+    include_calculator_rules: bool = False,
+    include_withheld_parameters: bool = False,
+    withheld_params: dict | None = None,
+) -> str:
     all_alts = [
         scenario.get("alternative_1", ""),
         scenario.get("alternative_2", ""),
@@ -509,22 +516,69 @@ def build_user_prompt_with_rag(scenario: Dict, alternative: str, rag_context: st
     if rag_context:
         prompt += rag_context
 
+    if include_withheld_parameters and withheld_params:
+        from architectures.calculator_rules_prompt import format_withheld_parameters
+        prompt += "\n" + format_withheld_parameters(str(decision_type), withheld_params)
+
+    if include_calculator_rules:
+        from architectures.calculator_rules_prompt import format_calculator_rules
+        prompt += "\n" + format_calculator_rules(str(decision_type))
+
     return prompt
 
-def score_alternative_with_rag(scenario: Dict, alternative: str) -> Tuple[Dict, Dict]:
+def score_alternative_with_rag(
+    scenario: Dict,
+    alternative: str,
+    include_calculator_rules: bool = False,
+    include_withheld_parameters: bool = False,
+    withheld_params: dict | None = None,
+    dry_run: bool = False,
+) -> Tuple[Dict, Dict]:
     """Score alternative using retrieved exemplars."""
     global _consecutive_retrieval_failures
     retrieval_errors: List[str] = []
-    retrieved = retrieve_similar_scenarios(scenario, k=RETRIEVE_K, error_out=retrieval_errors)
-    rag_context = format_rag_context(retrieved)
+    if dry_run and (chroma_collection is None or embedding_model is None):
+        retrieved = []
+        rag_context = "[DRY-RUN PLACEHOLDER FOR RETRIEVED EXEMPLAR]"
+    else:
+        retrieved = retrieve_similar_scenarios(scenario, k=RETRIEVE_K, error_out=retrieval_errors)
+        rag_context = format_rag_context(retrieved)
 
     system_prompt = build_system_prompt()
-    user_prompt = build_user_prompt_with_rag(scenario, alternative, rag_context)
+    user_prompt = build_user_prompt_with_rag(
+        scenario,
+        alternative,
+        rag_context,
+        include_calculator_rules=include_calculator_rules,
+        include_withheld_parameters=include_withheld_parameters,
+        withheld_params=withheld_params,
+    )
 
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt}
     ]
+
+    if dry_run:
+        est_prompt_tokens = max(1, (len(system_prompt) + len(user_prompt)) // 4)
+        return (
+            {
+                "energy_cost": 0.5,
+                "environmental": 0.5,
+                "comfort": 0.5,
+                "practicality": 0.5,
+            },
+            {
+                "success": True,
+                "dry_run": True,
+                "prompt_tokens": est_prompt_tokens,
+                "completion_tokens": 120,
+                "latency_ms": 0.0,
+                "rag_retrieved_count": len(retrieved),
+                "rag_context_length": len(rag_context),
+                "prompt_text": user_prompt,
+            },
+        )
 
     sentinel_scores = {
         'energy_cost': SENTINEL_VALUE, 'environmental': SENTINEL_VALUE,
@@ -744,7 +798,13 @@ def apply_mavt_ranking(alternatives_scores: List[Dict]) -> Dict:
     }
 
 
-def run_scenario(scenario: Dict) -> Dict:
+def run_scenario(
+    scenario: Dict,
+    include_calculator_rules: bool = False,
+    include_withheld_parameters: bool = False,
+    withheld_params_by_sid: dict | None = None,
+    dry_run: bool = False,
+) -> Dict:
     logger.info(f"SCENARIO: {scenario.get('question', 'N/A')}")
 
     alternatives_scores = []
@@ -766,7 +826,16 @@ def run_scenario(scenario: Dict) -> Dict:
         alternative = scenario[alt_key]
         logger.info(f"\nScoring: {alternative}")
 
-        scores, diagnostics = score_alternative_with_rag(scenario, alternative)
+        sid = scenario.get('scenario_id')
+        gt_params = (withheld_params_by_sid or {}).get(sid) if include_withheld_parameters else None
+        scores, diagnostics = score_alternative_with_rag(
+            scenario,
+            alternative,
+            include_calculator_rules=include_calculator_rules,
+            include_withheld_parameters=include_withheld_parameters,
+            withheld_params=gt_params,
+            dry_run=dry_run,
+        )
         add_call_usage(total_diagnostics, diagnostics)
         total_diagnostics['api_calls'] += 1
         total_diagnostics['total_tokens_input'] += diagnostics.get('prompt_tokens', 0)
@@ -829,16 +898,23 @@ RAG_RESULT_FIELDNAMES = [
 ]
 
 
-def run_test_set(test_path: str, output_path: str,
-                 output_diagnostics_path: str) -> Dict:
-    """Run a single benchmark pass. Caller must have initialized RAG resources."""
+def run_test_set(
+    test_path: str,
+    output_path: str,
+    output_diagnostics_path: str,
+    include_calculator_rules: bool = False,
+    include_withheld_parameters: bool = False,
+    dry_run: bool = False,
+    max_scenarios: int | None = None,
+) -> Dict:
+    """Run a single benchmark pass. Caller must have initialized RAG resources unless dry_run=True."""
     test_csv_path = Path(test_path)
     output_csv_path = Path(output_path)
     output_diagnostics_path = Path(output_diagnostics_path)
     output_csv_path.parent.mkdir(parents=True, exist_ok=True)
     output_diagnostics_path.parent.mkdir(parents=True, exist_ok=True)
 
-    if chroma_collection is None or embedding_model is None:
+    if not dry_run and (chroma_collection is None or embedding_model is None):
         raise RuntimeError("RAG database not initialized; init_rag_resources() must be called before run_test_set.")
 
     logger.info(f"EXAMPLE-GUIDED LLM SCORING ARCHITECTURE - TEST SET")
@@ -856,8 +932,17 @@ def run_test_set(test_path: str, output_path: str,
     if missing_cols:
         raise ValueError(f" Missing required columns: {missing_cols}")
 
-    for _, row in df.iterrows():
-        scenarios.append(row.to_dict())
+    for idx, (_, row) in enumerate(df.iterrows(), 1):
+        rec = row.to_dict()
+        rec["scenario_id"] = idx
+        scenarios.append(rec)
+    if max_scenarios is not None and max_scenarios > 0:
+        scenarios = scenarios[:max_scenarios]
+
+    withheld_params_by_sid = {}
+    if include_withheld_parameters:
+        from architectures.calculator_rules_prompt import load_withheld_params_for_scenarios
+        withheld_params_by_sid = load_withheld_params_for_scenarios(scenarios)
 
     logger.info(f"OK Loaded {len(scenarios)} test scenarios")
     logger.info(f"  Decision types: {set([s.get('decision_type', 'UNKNOWN') for s in scenarios])}\n")
@@ -872,6 +957,9 @@ def run_test_set(test_path: str, output_path: str,
         'model_id': API_CONFIG['model'],
         'max_output_tokens': MAX_OUTPUT_TOKENS,
         'rag_top_k': RETRIEVE_K,
+        'include_calculator_rules': bool(include_calculator_rules),
+        'include_withheld_parameters': bool(include_withheld_parameters),
+        'dry_run': bool(dry_run),
         'total_scenarios': len(scenarios),
         'total_api_calls': 0,
         'total_latency_ms': 0.0,
@@ -885,16 +973,24 @@ def run_test_set(test_path: str, output_path: str,
         **_init_failure_counters()
     }
 
-    RAW_LOG.start(output_csv_path.with_name(f"{output_csv_path.stem}_raw.jsonl"))
+    if not dry_run:
+        RAW_LOG.start(output_csv_path.with_name(f"{output_csv_path.stem}_raw.jsonl"))
 
     for i, scenario in enumerate(scenarios):
         logger.info(f"\n[{i + 1}/{len(scenarios)}] Processing: {scenario.get('question', 'N/A')[:60]}...")
         # Row order is the scenario id: the results xlsx numbers scenarios by
         # enumerate over this same list, so the jsonl joins to it on this key.
-        RAW_LOG.set_scenario(i + 1)
+        if not dry_run:
+            RAW_LOG.set_scenario(i + 1)
 
         try:
-            result = run_scenario(scenario)
+            result = run_scenario(
+                scenario,
+                include_calculator_rules=include_calculator_rules,
+                include_withheld_parameters=include_withheld_parameters,
+                withheld_params_by_sid=withheld_params_by_sid,
+                dry_run=dry_run,
+            )
         except Exception as e:
             logger.info(f"  Scenario crashed and was marked failed: {e}")
             fallback_alternatives = [
@@ -1036,8 +1132,15 @@ def run_test_set(test_path: str, output_path: str,
 
     return cumulative_diagnostics
 
-def run_multi_and_aggregate(test_csv_path: str, base_output_csv: str,
-                            base_diagnostics_path: str) -> None:
+def run_multi_and_aggregate(
+    test_csv_path: str,
+    base_output_csv: str,
+    base_diagnostics_path: str,
+    include_calculator_rules: bool = False,
+    include_withheld_parameters: bool = False,
+    dry_run: bool = False,
+    max_scenarios: int | None = None,
+) -> None:
     """Run the benchmark N_RUNS times and average the per-run xlsx outputs.
 
     Resume-aware: a per-run xlsx that already exists, has size > 0, has no
@@ -1086,7 +1189,15 @@ def run_multi_and_aggregate(test_csv_path: str, base_output_csv: str,
         log_run_event(events_log, f"START run {run_idx}/{N_RUNS} -> {run_path.name} "
                                   f"model={API_CONFIG['model']} k={RETRIEVE_K}")
         try:
-            run_test_set(str(test_csv_path), str(run_path), str(diag_path))
+            run_test_set(
+                str(test_csv_path),
+                str(run_path),
+                str(diag_path),
+                include_calculator_rules=include_calculator_rules,
+                include_withheld_parameters=include_withheld_parameters,
+                dry_run=dry_run,
+                max_scenarios=max_scenarios,
+            )
             run_paths.append(run_path)
             log_run_event(events_log, f"DONE run {run_idx}/{N_RUNS} -> {run_path.name}")
         except RunAbort as e:
@@ -1211,6 +1322,27 @@ def main(argv=None):
         default=os.environ.get(RUN_OUTPUT_DIR_ENV),
         help=f"Explicit safe output directory (or set {RUN_OUTPUT_DIR_ENV}); populated directories are allowed for resume.",
     )
+    parser.add_argument(
+        "--include-calculator-rules",
+        action="store_true",
+        help="Include exact domain calculator rules, tariffs, bounds, and value functions in user prompts.",
+    )
+    parser.add_argument(
+        "--include-withheld-parameters",
+        action="store_true",
+        help="Also include exact ground-truth withheld engineering parameters for oracle-scoring diagnostics.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Build prompts and write diagnostics without making any OpenRouter API calls.",
+    )
+    parser.add_argument(
+        "--max-scenarios",
+        type=int,
+        default=None,
+        help="Optional scenario cap for --dry-run inspection or smoke testing.",
+    )
     args, _unknown = parser.parse_known_args(argv)
     try:
         output_dir = require_safe_output_directory(
@@ -1219,7 +1351,7 @@ def main(argv=None):
     except UnsafeOutputPathError as exc:
         parser.error(str(exc))
 
-    if not OPENROUTER_API_KEY:
+    if not args.dry_run and not OPENROUTER_API_KEY:
         raise RuntimeError("OPENROUTER_API_KEY not found in environment variables!")
     if not TEST_SCENARIOS.exists():
         raise FileNotFoundError(f"Test scenarios file not found: {TEST_SCENARIOS}")
@@ -1231,14 +1363,38 @@ def main(argv=None):
     output_dir.mkdir(parents=True, exist_ok=True)
     # File names include k only for non-default arms; benchmark (k=1) names stay unchanged.
     k_tag = "" if RETRIEVE_K == DEFAULT_RETRIEVE_K else f"_k{RETRIEVE_K}"
+    suffix_parts = []
+    if args.include_calculator_rules:
+        suffix_parts.append("with_calculator_rules")
+    if args.include_withheld_parameters:
+        suffix_parts.append("and_withheld_parameters")
+    if args.dry_run:
+        suffix_parts.append("dry_run")
+    mode_tag = ("_" + "_".join(suffix_parts)) if suffix_parts else ""
     logger.info(f"Retrieval k: {RETRIEVE_K}")
-    output_csv = output_dir / f"Example-Guided_LLM_Scoring{k_tag}_results.xlsx"
-    output_diagnostics = output_dir / f"Example-Guided_LLM_Scoring{k_tag}_results_diagnostics.json"
+    output_csv = output_dir / f"Example-Guided_LLM_Scoring{k_tag}{mode_tag}_results.xlsx"
+    output_diagnostics = output_dir / f"Example-Guided_LLM_Scoring{k_tag}{mode_tag}_results_diagnostics.json"
+
+    if args.dry_run:
+        run_test_set(
+            test_path=str(TEST_SCENARIOS),
+            output_path=str(output_csv),
+            output_diagnostics_path=str(output_diagnostics),
+            include_calculator_rules=args.include_calculator_rules,
+            include_withheld_parameters=args.include_withheld_parameters,
+            dry_run=True,
+            max_scenarios=args.max_scenarios,
+        )
+        return
 
     run_multi_and_aggregate(
         test_csv_path=str(TEST_SCENARIOS),
         base_output_csv=str(output_csv),
         base_diagnostics_path=str(output_diagnostics),
+        include_calculator_rules=args.include_calculator_rules,
+        include_withheld_parameters=args.include_withheld_parameters,
+        dry_run=False,
+        max_scenarios=args.max_scenarios,
     )
 
 

@@ -77,6 +77,13 @@ class ApplianceGroundTruthCalculator:
     ENERGY_COST_BOUNDS = (0.028, 0.774)      # $/cycle; p5 0.0276, p95 0.7741 (was 0.025/0.71)
     ENVIRONMENTAL_BOUNDS = (0.288, 3.643)    # lbs CO2/cycle; p5 0.2884 of the rounded outputs, p95 3.643
 
+    # Monthly cycles per appliance type (see _cycles_per_month for sources).
+    CYCLES_PER_MONTH = {'dishwasher': 18, 'washer': 25, 'washing_machine': 25, 'dryer': 24}
+    # Maximum acceptable delay in hours per appliance type.
+    MAX_DELAY_HOURS = {'dishwasher': 12.0, 'washer': 8.0, 'washing_machine': 8.0, 'dryer': 6.0}
+    # Rated operating noise per appliance type (dBA).
+    APPLIANCE_NOISE_DBA = {'dishwasher': 45, 'washer': 74, 'dryer': 65}
+
     NOISE_LIMIT_EVENING = 45  # Night noise threshold (dBA). Only a rating ABOVE it is penalized,
                               # so a 45 dBA dishwasher meets the limit by design.
     VF_ENERGY_COST = "linear"
@@ -97,22 +104,11 @@ class ApplianceGroundTruthCalculator:
         return value
 
     def _max_acceptable_delay(self, appliance_type: str) -> float:
-        delays = {
-            'dishwasher': 12.0,
-            'washer': 8.0,
-            'washing_machine': 8.0,
-            'dryer': 6.0,
-        }
-        return delays.get(appliance_type.lower().strip(), 12.0)
+        return self.MAX_DELAY_HOURS.get(appliance_type.lower().strip(), 12.0)
 
     def _cycles_per_month(self, appliance_type: str) -> int:
-        cycles = {
-            'dishwasher': 18,         # 215 cycles/yr
-            'washer': 25,             # 295/yr per App. J2 (~300/yr ENERGY STAR); 295/12~=24.6->25
-            'washing_machine': 25,
-            'dryer': 24,              # 283 cycles/yr
-        }
-        return cycles[appliance_type.lower().strip()]
+        # dishwasher 215 cycles/yr; washer 295/yr per App. J2 (~300/yr ENERGY STAR); dryer 283 cycles/yr
+        return self.CYCLES_PER_MONTH[appliance_type.lower().strip()]
 
     def _normalize_city(self, location: str) -> str:
         """Strip ', PA' / state suffix and whitespace from a Location string."""
@@ -187,11 +183,11 @@ class ApplianceGroundTruthCalculator:
 
         # Component 2: Noise disruption penalty
         if appliance_type.lower() == "dishwasher":
-            appliance_noise = 45
+            appliance_noise = self.APPLIANCE_NOISE_DBA["dishwasher"]
         elif appliance_type.lower() == "washer" or "washing" in appliance_type.lower():
-            appliance_noise = 74
+            appliance_noise = self.APPLIANCE_NOISE_DBA["washer"]
         elif appliance_type.lower() == "dryer":
-            appliance_noise = 65
+            appliance_noise = self.APPLIANCE_NOISE_DBA["dryer"]
         else:
             raise ValueError(f"Unknown appliance type: {appliance_type!r}")
 

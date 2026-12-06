@@ -19,7 +19,6 @@ Output files (all written flat into --output-dir):
     merec        -> merec_weights_summary.xlsx
     implied      -> implied_weights_summary.xlsx
     diagnostics  -> weight_discrimination[_test].xlsx, cost_env_collinearity[_test].xlsx
-                    and the matching .csv files
 """
 
 from __future__ import annotations
@@ -91,14 +90,12 @@ ENTROPY_OUTPUT_NAME = "entropy_weights.xlsx"
 MEREC_OUTPUT_NAME = "merec_weights_summary.xlsx"
 IMPLIED_OUTPUT_NAME = "implied_weights_summary.xlsx"
 
-# Legacy default destinations (used only by the deprecated per-script shims so
-# that the existing pipeline invocation keeps writing where it always wrote).
+# Default destinations used by the per-script entry points (EntropyWeights.py,
+# merec_weights.py, implied_weights.py, WeightDiagnostics.py) that
+# run_paper_pipeline.py invokes.
 LEGACY_METHODOLOGY_DIR = PROJECT_ROOT / "workbooks" / "methodology"
-# Implied weights used to land in a scoring_logic/ subfolder, with a second stale
-# copy under misc_scripts/. Both tracked copies were scrapped on 2026-10-03; the
-# workbook now regenerates flat beside the other methodology workbooks.
+# The implied-weights workbook is written flat beside the other methodology workbooks.
 LEGACY_IMPLIED_DIR = LEGACY_METHODOLOGY_DIR
-LEGACY_DIAG_CSV_DIR = PROJECT_ROOT / "results" / "methodology"
 
 
 # ===========================================================================
@@ -859,20 +856,15 @@ def collinearity_for(sub):
     }
 
 
-def run_diagnostics(xlsx_out_dir: Path, csv_out_dir: Path | None = None, scope: str = "full"):
+def run_diagnostics(xlsx_out_dir: Path, scope: str = "full"):
     """Run the weight-discrimination / collinearity diagnostics.
 
     Destinations are validated with the repository output guards; raises
     UnsafeOutputPathError for an unsafe destination.
     """
-    if csv_out_dir is None:
-        csv_out_dir = xlsx_out_dir
     suffix = "" if scope == "full" else "_test"
     xlsx_out_dir = require_safe_output_directory(
         xlsx_out_dir, option="workbooks/methodology output", root=PROJECT_ROOT
-    )
-    csv_out_dir = require_safe_output_directory(
-        csv_out_dir, option="results/methodology output", root=PROJECT_ROOT
     )
     d_path = require_safe_output_path(
         xlsx_out_dir / f"weight_discrimination{suffix}.xlsx",
@@ -881,14 +873,6 @@ def run_diagnostics(xlsx_out_dir: Path, csv_out_dir: Path | None = None, scope: 
     c_path = require_safe_output_path(
         xlsx_out_dir / f"cost_env_collinearity{suffix}.xlsx",
         option="cost_env_collinearity XLSX output", root=PROJECT_ROOT
-    )
-    d_csv_path = require_safe_output_path(
-        csv_out_dir / f"weight_discrimination{suffix}.csv",
-        option="weight_discrimination CSV output", root=PROJECT_ROOT
-    )
-    c_csv_path = require_safe_output_path(
-        csv_out_dir / f"cost_env_collinearity{suffix}.csv",
-        option="cost_env_collinearity CSV output", root=PROJECT_ROOT
     )
 
     gt = load_gt(scope)
@@ -928,11 +912,8 @@ def run_diagnostics(xlsx_out_dir: Path, csv_out_dir: Path | None = None, scope: 
     ]
 
     xlsx_out_dir.mkdir(parents=True, exist_ok=True)
-    csv_out_dir.mkdir(parents=True, exist_ok=True)
     _atomic_write_xlsx(diag, d_path)
     _atomic_write_xlsx(coll, c_path)
-    diag.to_csv(d_csv_path, index=False)
-    coll.to_csv(c_csv_path, index=False)
 
     print("\nDISCRIMINATION AND REALIZED SWING")
     print("=" * 100)
@@ -960,8 +941,8 @@ def run_diagnostics(xlsx_out_dir: Path, csv_out_dir: Path | None = None, scope: 
               f"{r['mean_spearman_cost_env']:>11.4f}{r['pct_rho_equals_1']:>10.1f}"
               f"{r['pct_scores_identical']:>14.1f}{r['combined_cost_env_weight']:>12.3f}")
 
-    print(f"\n[OK] Wrote {d_path}, {c_path}, {d_csv_path}, and {c_csv_path}")
-    return d_path, c_path, d_csv_path, c_csv_path
+    print(f"\n[OK] Wrote {d_path} and {c_path}")
+    return d_path, c_path
 
 
 # ===========================================================================
@@ -1000,7 +981,7 @@ def main(argv: list[str] | None = None) -> int:
             run_implied(out_dir)
         else:
             try:
-                run_diagnostics(out_dir, out_dir, args.scope)
+                run_diagnostics(out_dir, args.scope)
             except UnsafeOutputPathError as exc:
                 parser.error(str(exc))
     return 0

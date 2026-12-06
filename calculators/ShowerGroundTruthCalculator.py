@@ -25,6 +25,14 @@ class ShowerGroundTruthCalculator:
     # PA residential electricity rate (EIA Electric Power Monthly, $/kWh). EPM Feb 2026 Table 5.6.B YTD Dec 2025: PA 19.30 c/kWh, used as $0.19.
     ELECTRICITY_RATE_PA = 0.19
 
+    # Usable fraction of the tank for the capacity penalty, and showers per person per day.
+    TANK_UTILIZATION = 0.80
+    SHOWERS_PER_PERSON_PER_DAY = 0.69
+
+    # Normalization reference ranges (p5, p95 of the scenario-set outputs).
+    COST_NORM_RANGE = (0.13, 1.07)  # $ per shower
+    WATER_NORM_RANGE = (6.0, 45.0)  # gallons per shower
+
     # PA seasonal mains water temperatures: linear fit evaluated against monthly
     # mean outdoor temperature at six PA TMY3 stations (RMSE 3.6 F).
     INLET_TEMP_WINTER = 48.5  # F, outdoor <=32F
@@ -46,10 +54,8 @@ class ShowerGroundTruthCalculator:
     COMFORT_TEMP_ELASTICITY_PER_F = 0.10 / 10.8  # +10% per 10.8 F (6 C) drop (modeling assumption)
     COMFORT_TEMP_MAX_MULTIPLIER = 11.6 / 8.8     # ~1.318x winter/summer field-mean envelope (winter 11.6 / summer 8.8, cross-population)
 
-    HEATER_TEMP_MINIMUM = 110  # unused - retained for context (see provenance)
-    HEATER_TEMP_OPTIMAL = 120  # CDC circulation floor (see provenance)
-    HEATER_TEMP_SCALD_RISK = 130  # unused - retained for context; citation not verified (see provenance)
-    HEATER_TEMP_LEGIONELLA_SAFE = 140  # CDC storage recommendation (see provenance)
+    HEATER_TEMP_OPTIMAL = 120  # CDC circulation floor
+    HEATER_TEMP_LEGIONELLA_SAFE = 140  # CDC storage recommendation
 
     # Comfort no-penalty band for the water-heater setpoint: [OPTIMAL, LEGIONELLA_SAFE]
     # = 120-140F. Below 120F the tank cannot deliver 105F with any mixing margin;
@@ -178,7 +184,7 @@ class ShowerGroundTruthCalculator:
         )
         hot_water_per_shower = duration * gpm * hot_fraction
         total_hot_water_needed = hot_water_per_shower * occupants
-        available_capacity = tank_size * 0.80
+        available_capacity = tank_size * self.TANK_UTILIZATION
 
         capacity_penalty = 0.0
         if total_hot_water_needed > available_capacity:
@@ -189,7 +195,7 @@ class ShowerGroundTruthCalculator:
         return max(0.15, min(1.0, total_practicality / 10.0))
 
     def calculate_monthly_cost(self, per_shower_cost: float, occupants: int,
-                               showers_per_person_per_day: float = 0.69) -> float:
+                               showers_per_person_per_day: float = SHOWERS_PER_PERSON_PER_DAY) -> float:
         showers_per_month = occupants * showers_per_person_per_day * 30
         return per_shower_cost * showers_per_month
 
@@ -220,8 +226,8 @@ class ShowerGroundTruthCalculator:
                 # priced at the PA residential rate ($0.19/kWh). Dataset-percentile
                 # bounds (vs. a theoretical physics envelope) concentrate score
                 # sensitivity over the durations/flows households actually encounter.
-                'min': 0.13,
-                'max': 1.07,
+                'min': self.COST_NORM_RANGE[0],
+                'max': self.COST_NORM_RANGE[1],
                 'decreasing': True
             },
             'environmental': {
@@ -230,8 +236,8 @@ class ShowerGroundTruthCalculator:
                 # distribution (gpm x duration): p5 = 6.0 gal, p95 = 45.0 gal. Dataset
                 # percentiles rather than the theoretical WaterSense extremes, so the
                 # score spreads across the volumes households actually use.
-                'min': 6.0,
-                'max': 45.0,
+                'min': self.WATER_NORM_RANGE[0],
+                'max': self.WATER_NORM_RANGE[1],
                 'decreasing': True
             },
             'comfort': {
@@ -390,7 +396,7 @@ class ShowerGroundTruthCalculator:
                 monthly_cost = self.calculate_monthly_cost(
                     raw['energy_cost'],
                     occupants,
-                    showers_per_person_per_day=0.69
+                    showers_per_person_per_day=ShowerGroundTruthCalculator.SHOWERS_PER_PERSON_PER_DAY
                 )
 
                 budget_penalty = self.calculate_budget_penalty(
